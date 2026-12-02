@@ -57,8 +57,7 @@ main{max-width:1180px;margin:0 auto;padding:12px 16px 40px;display:grid;grid-tem
 .wheel-wrap{position:relative;width:min(100%,600px);aspect-ratio:1}
 canvas#wheel{width:100%;height:100%;display:block;cursor:pointer;filter:drop-shadow(0 10px 18px rgba(60,40,20,.25))}
 .pointer{position:absolute;top:-6px;left:50%;transform:translateX(-50%);width:44px;height:58px;z-index:2;pointer-events:none}
-.pointer.bump{animation:bump .12s ease-out}
-@keyframes bump{50%{transform:translateX(-50%) rotate(-14deg)}}
+.pointer{transform-origin:50% 31%;will-change:transform}
 .hub{position:absolute;inset:0;margin:auto;width:24%;height:24%;border-radius:50%;border:none;cursor:pointer;
   background:radial-gradient(circle at 35% 30%,#fff6 0,transparent 40%),conic-gradient(var(--red) 0 33.3%,var(--blue) 0 66.6%,var(--yellow) 0);
   box-shadow:0 0 0 6px var(--paper),0 0 0 8px var(--ink),0 6px 16px rgba(0,0,0,.3);display:grid;place-items:center}
@@ -351,6 +350,32 @@ function knock(){ if(!state.sound) return; const a=audio(); if(!a) return; const
 
 /* ---------- 돌리기 ---------- */
 const pointer=$('#pointer');
+/* 바늘: 핀에 밀려 휘었다가 넘어가는 순간 탁 튕겨 돌아오는 스프링 */
+const needle={th:0,om:0,last:null,lastA:0,dir:1,run:false};
+function needleLoop(now){
+  const dt=needle.last==null?0.016:Math.min(0.033,(now-needle.last)/1000); needle.last=now;
+  const da=angle-needle.lastA; needle.lastA=angle;
+  if(Math.abs(da)>1e-6) needle.dir=da>0?1:-1;
+  const speed=Math.abs(da)/Math.max(dt,0.001);            // 돌림판 속도(rad/s)
+  // 스프링 진동(찰랑)
+  const k=1100, c=9;
+  needle.om+=(-k*needle.th-c*needle.om)*dt; needle.th+=needle.om*dt;
+  // 다가오는 핀이 바늘 끝을 밀어냄
+  const n=entries.length; let f=0;
+  if(n>=2){
+    const seg=Math.PI*2/n, rel=((-angle)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+    const d = needle.dir>0 ? rel-Math.floor(rel/seg)*seg : Math.ceil(rel/seg)*seg-rel;  // 다음 경계까지 거리
+    const w=Math.min(0.35*seg,0.16);
+    const maxDef = 34/(1+speed*0.35);                     // 빠르면 잘게, 느리면 크게(도)
+    if(d<w){
+      f=maxDef*(1-d/w)*(-needle.dir);                      // 시계방향 회전이면 바늘 끝이 오른쪽으로 밀림
+      if(Math.abs(f)>=Math.abs(needle.th) || Math.sign(f)!==Math.sign(needle.th)){ needle.th=f; needle.om=0; }
+    }
+  }
+  pointer.style.transform=`translateX(-50%) rotate(${needle.th.toFixed(2)}deg)`;
+  if(spinning || Math.abs(needle.th-f)>0.05 || Math.abs(needle.om)>0.5) requestAnimationFrame(needleLoop); else { needle.run=false; needle.last=null; }
+}
+function wakeNeedle(){ if(!needle.run){ needle.run=true; needle.lastA=angle; needle.last=null; requestAnimationFrame(needleLoop); } }
 function indexAtPointer(a){ // 포인터는 12시 방향
   const n=entries.length, seg=Math.PI*2/n;
   let rel=((-a)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
@@ -385,6 +410,7 @@ function spin(){
   if(style==='creep'){ const d=end-crawlEnd, dur=1300; add(crawlEnd,end,dur,match(ph[1],dur,d),0); }  // 멈칫… 톡 넘어감
   if(style==='bounce'){ add(crawlEnd,crawlEnd,380,0,0); add(crawlEnd,end,750,0,0); }                // 넘어갔다가 되돌아옴
   const total=ph.reduce((s,p)=>s+p.dur,0);
+  wakeNeedle();
   const t0=performance.now();
   let lastIdx=indexAtPointer(angle), lastT=t0, lastA=angle;
   function pos(el){ for(const p of ph){ if(el<p.dur) return p.a0+(p.a1-p.a0)*H(el/p.dur,p.v0,p.v1); el-=p.dur; } return end; }
@@ -393,7 +419,7 @@ function spin(){
     angle = el>=total ? end : pos(el);
     const idx=indexAtPointer(angle);
     if(idx!==lastIdx){ const v=Math.abs(angle-lastA)/Math.max(1,now-lastT)*60; tick(v); lastIdx=idx;
-      pointer.classList.remove('bump'); void pointer.offsetWidth; pointer.classList.add('bump'); }
+      }
     lastT=now; lastA=angle;
     draw();
     if(el<total) requestAnimationFrame(frame); else finish(indexAtPointer(end));

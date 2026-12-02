@@ -360,28 +360,43 @@ function spin(){
   if(spinning) return;
   if(entries.length<2){ if(entries.length===1) toast('남은 사람이 한 명뿐이에요. "뺀 사람 복귀"를 눌러 보세요'); else toast('이름을 두 명 이상 넣어 주세요'); return }
   audio(); spinning=true; $('#hub').disabled=true; ta.disabled=true;
-  const n=entries.length, seg=Math.PI*2/n;
-  const target=Math.random()*n|0;
-  // 칸 안쪽 랜덤 위치(경계는 살짝 피해서 애매함 방지)
-  const inside=(0.12+Math.random()*0.76)*seg;
-  const want=-(target*seg+inside);           // 이 각도면 target이 포인터에 옴
-  const turns=6+Math.random()*3;
-  const start=angle;
-  // 시계방향(각도 증가)으로 돌리기
-  const end = want + Math.PI*2*Math.ceil((start-want)/(Math.PI*2)+turns);
-  const dur=5200+Math.random()*1800;
+  const n=entries.length, seg=Math.PI*2/n, TAU=Math.PI*2;
+  const target=Math.random()*n|0;     // 당첨자는 공평하게 무작위
+  // 마무리 연출: stop(경계 직전에 멈춤) / creep(멈칫하다 겨우 넘어감) / bounce(넘어갔다 되돌아옴)
+  const r=Math.random(), style=r<0.4?'stop':(r<0.75?'creep':'bounce');
+  const small=(0.03+Math.random()*0.05)*seg;
+  const relF = style==='creep' ? (target+1)*seg-small : target*seg+small;
+  const want=-relF;
+  const start=angle, turns=5+Math.random()*2;
+  const end = want + TAU*Math.ceil((start-want)/TAU+turns);
+  const H=(t,v0,v1)=>(t*t*t-2*t*t+t)*v0+(-2*t*t*t+3*t*t)+(t*t*t-t*t)*v1; // 속도가 이어지는 보간
+  const T1=4200+Math.random()*900, T2=2600+Math.random()*700, crawl=(1.2+Math.random()*0.3)*seg;
+  const ph=[];
+  const add=(a0,a1,dur,v0,v1)=>ph.push({a0,a1,dur,v0,v1});
+  const match=(p,dur2,dist2)=>p.v1*Math.abs(p.a1-p.a0)/p.dur*dur2/dist2; // 앞 구간 끝 속도 → 다음 구간 시작 속도
+  let crawlEnd, crawlV1;
+  if(style==='stop'){ crawlEnd=end; crawlV1=0; }
+  else if(style==='creep'){ crawlEnd=end-small-0.015*seg; crawlV1=0.12; }
+  else { crawlEnd=end+small+(0.04+Math.random()*0.04)*seg; crawlV1=0; }
+  const crawlStart=crawlEnd-crawl;
+  const v1a=1.8*crawl/T2*T1/(crawlStart-start);
+  add(start,crawlStart,T1,3,v1a);                 // 빠르게 돌다 감속
+  add(crawlStart,crawlEnd,T2,1.8,crawlV1);       // 아주 천천히 기어감
+  if(style==='creep'){ const d=end-crawlEnd, dur=1300; add(crawlEnd,end,dur,match(ph[1],dur,d),0); }  // 멈칫… 톡 넘어감
+  if(style==='bounce'){ add(crawlEnd,crawlEnd,380,0,0); add(crawlEnd,end,750,0,0); }                // 넘어갔다가 되돌아옴
+  const total=ph.reduce((s,p)=>s+p.dur,0);
   const t0=performance.now();
   let lastIdx=indexAtPointer(angle), lastT=t0, lastA=angle;
-  const ease=x=>1-Math.pow(1-x,4);   // 점점 느려지게
+  function pos(el){ for(const p of ph){ if(el<p.dur) return p.a0+(p.a1-p.a0)*H(el/p.dur,p.v0,p.v1); el-=p.dur; } return end; }
   function frame(now){
-    const p=Math.min(1,(now-t0)/dur);
-    angle=start+(end-start)*ease(p);
+    const el=now-t0;
+    angle = el>=total ? end : pos(el);
     const idx=indexAtPointer(angle);
     if(idx!==lastIdx){ const v=Math.abs(angle-lastA)/Math.max(1,now-lastT)*60; tick(v); lastIdx=idx;
       pointer.classList.remove('bump'); void pointer.offsetWidth; pointer.classList.add('bump'); }
     lastT=now; lastA=angle;
     draw();
-    if(p<1) requestAnimationFrame(frame); else finish(indexAtPointer(angle));
+    if(el<total) requestAnimationFrame(frame); else finish(indexAtPointer(end));
   }
   requestAnimationFrame(frame);
 }
